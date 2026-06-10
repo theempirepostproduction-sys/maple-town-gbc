@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MAPLE TOWN — a GBC-era replica level</title>
+<style>
+  html,body{margin:0;padding:0;background:#1a1626;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:"Courier New",monospace;}
+  .wrap{display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px 0;}
+  .gbc{background:linear-gradient(160deg,#7a5fe0,#5b3fc4 60%,#4a2fa8);border-radius:22px 22px 60px 22px;padding:26px 30px 60px;box-shadow:0 18px 50px rgba(0,0,0,.6),inset 0 2px 2px rgba(255,255,255,.25);}
+  .bezel{background:#23222b;border-radius:14px 14px 40px 14px;padding:22px 34px 30px;box-shadow:inset 0 3px 10px rgba(0,0,0,.8);}
+  .ledrow{display:flex;align-items:center;gap:6px;margin-bottom:8px;}
+  .led{width:8px;height:8px;border-radius:50%;background:#ff3b30;box-shadow:0 0 6px #ff3b30;}
+  .ledrow span{color:#8d8a9e;font-size:9px;letter-spacing:1px;}
+  canvas{width:640px;height:576px;image-rendering:pixelated;image-rendering:crisp-edges;background:#000;display:block;}
+  .brand{text-align:center;color:#d9d4f2;font-size:13px;letter-spacing:2px;margin-top:10px;font-style:italic;font-weight:bold;}
+  .brand b{font-style:normal;}
+  .brand .c1{color:#ff5e57}.brand .c2{color:#ffd32a}.brand .c3{color:#0be881}.brand .c4{color:#4bcffa}
+  .hint{color:#9b94c4;font-size:12px;letter-spacing:.5px;text-align:center;line-height:1.7;}
+  .hint b{color:#e8e4ff;}
+  @media (max-width:740px){canvas{width:320px;height:288px;} .gbc{padding:14px 14px 30px;} .bezel{padding:12px 14px 16px;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="gbc">
+    <div class="bezel">
+      <div class="ledrow"><div class="led" id="led"></div><span>POWER</span></div>
+      <canvas id="s" width="160" height="144"></canvas>
+      <div class="brand">RETRO BOY <b><span class="c1">C</span><span class="c2">O</span><span class="c3">L</span><span class="c4">O</span><span class="c1">R</span></b></div>
+    </div>
+  </div>
+  <div class="hint">
+    <b>ARROWS / WASD</b> move &nbsp;·&nbsp; <b>Z / ENTER</b> = A button (talk · read · advance) &nbsp;·&nbsp; <b>M</b> music on/off<br>
+    Hop the ledges. Rustle the tall grass up north. Knock on doors. Say hi to MOM.
+  </div>
+</div>
+<script>
+"use strict";
+/* ============================================================
+   MAPLE TOWN — an original Game-Boy-Color-style replica level.
+   All pixel art, map data, text and music are original works
+   authored in this file. 160x144, 16px metatiles, 8px subtiles.
+   ============================================================ */
+
+const cv = document.getElementById("s");
+const cx = cv.getContext("2d");
+cx.imageSmoothingEnabled = false;
+
+/* ---------------- palettes (GBC-soft, 4 colors each) ---------------- */
+const PAL = {
+  ground:["#f8f8f0","#b0e0a8","#58a050","#205020"],
+  path:  ["#f8f8f0","#f0d8a0","#c8a060","#705028"],
+  tree:  ["#f8f8f0","#90d878","#3c8850","#143820"],
+  water: ["#e8f8f8","#a0d8f0","#5090d8","#183868"],
+  roofR: ["#f8f8f0","#f8b0a0","#e06050","#702020"],
+  roofG: ["#f8f8f0","#c8c8d8","#8888a0","#303048"],
+  wood:  ["#f8f8f0","#e8c890","#b08850","#583818"],
+  flower:["#f8f8f0","#b0e0a8","#e85048","#205020"],
+  floor: ["#f8f0e0","#e0c098","#a87850","#503020"],
+  plant: ["#f8f8f0","#e8a060","#48a048","#204020"],
+};
+const SPAL = {
+  hero:["#f8d0a0","#e85048","#282828"],   /* 1 skin, 2 red, 3 dark  */
+  npc: ["#f8d0a0","#4878e8","#282828"],   /* blue villager          */
+  mom: ["#f8d0a0","#b048c8","#282828"],   /* purple mom             */
+  mon: ["#f8e858","#e89030","#282828"],   /* DOTTLE yellow/orange   */
+};
+
+/* ---------------- 8x8 subtiles ---------------- */
+const T8 = {
+grass:[
+"00000000",
+"00200000",
+"00000000",
+"00000020",
+"00020000",
+"00000000",
+"02000000",
+"00000200"],
+path:[
+"11111111",
+"11112111",
+"11111111",
+"12111111",
+"11111121",
+"11111111",
+"11211111",
+"11111111"],
+tall:[
+"00000000",
+"20020020",
+"22022022",
+"22222222",
+"22322322",
+"23223223",
+"22222222",
+"32232232"],
+waterA:[
+"11111111",
+"12211122",
+"11111111",
+"11122111",
+"21111112",
+"11111111",
+"11221122",
+"11111111"],
+waterB:[
+"11111111",
+"11122112",
+"11111111",
+"21111221",
+"11211111",
+"11111111",
+"22112211",
+"11111111"],
+treeTL:[
+"00000333",
+"00033222",
+"00322221",
+"03222211",
+"03222222",
+"32222222",
+"32222222",
+"33222222"],
+treeBL:[
+"32222222",
+"33222223",
+"03322233",
+"00333233",
+"00003333",
+"00000033",
+"00000033",
+"00000033"],
+fence:[
+"00000000",
+"00000000",
+"33333333",
+"22222222",
+"03300330",
+"03300330",
+"03300330",
+"00000000"],
+ledge:[
+"00000000",
+"00020000",
+"00000000",
+"00000000",
+"22222222",
+"33333333",
+"11111111",
+"00000000"],
+roof:[
+"33333333",
+"22222222",
+"21212121",
+"22222222",
+"33333333",
+"22222222",
+"12121212",
+"22222222"],
+wall:[
+"33333333",
+"11111111",
+"11111111",
+"11111111",
+"11111111",
+"11111111",
+"11111111",
+"33333333"],
+win:[
+"33333333",
+"11111111",
+"13333331",
+"13000031",
+"13000031",
+"13333331",
+"11111111",
+"33333333"],
+flowerA:[
+"00000000",
+"00202000",
+"00020000",
+"00202000",
+"00030000",
+"00131000",
+"00000000",
+"00000000"],
+flowerB:[
+"00000000",
+"02020000",
+"00200000",
+"02020000",
+"00030000",
+"00131000",
+"00000000",
+"00000000"],
+wallp:[
+"22122122",
+"22122122",
+"22122122",
+"22122122",
+"22122122",
+"22122122",
+"33333333",
+"11111111"],
+floorp:[
+"11111111",
+"11111111",
+"11111211",
+"22222222",
+"11111111",
+"11211111",
+"11111111",
+"22222222"],
+};
+
+/* ---------------- full 16x16 metatile art ---------------- */
+const T16 = {
+door:[
+"3333333333333333",
+"1111111111111111",
+"1113333333333111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222323111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111",
+"1113222222223111"],
+sign:[
+"0000000000000000",
+"0333333333333330",
+"0311111111111130",
+"0312212122122130",
+"0311212212212130",
+"0311111111111130",
+"0333333333333330",
+"0000003223000000",
+"0000003223000000",
+"0000003223000000",
+"0000003223000000",
+"0000000000000000",
+"0000000000000000",
+"0000000000000000",
+"0000000000000000",
+"0000000000000000"],
+table:[
+"0000000000000000",
+"0000000000000000",
+"0000000000000000",
+"0333333333333330",
+"0322222222222230",
+"0322222222222230",
+"0322222222222230",
+"0322222222222230",
+"0322222222222230",
+"0322222222222230",
+"0333333333333330",
+"0330000000000330",
+"0330000000000330",
+"0330000000000330",
+"0330000000000330",
+"0000000000000000"],
+plant:[
+"0000000000000000",
+"0000000000000000",
+"0000033330000000",
+"0000322223000000",
+"0003222222300000",
+"0003222222300000",
+"0000322223000000",
+"0000033330000000",
+"0000003300000000",
+"0000333333000000",
+"0000311113000000",
+"0000311113000000",
+"0000031130000000",
+"0000033330000000",
+"0000000000000000",
+"0000000000000000"],
+mat:[
+"3333333333333333",
+"3222222222222223",
+"3222222222222223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3221111111111223",
+"3222222222222223",
+"3222222222222223",
+"3333333333333333"],
+};
+
+/* ---------------- metatile dictionary ---------------- */
+/* q: [TL,TR,BL,BR] of [subtileId, hFlip] — or full: T16 id */
+function Q4(id){ return [[id,0],[id,0],[id,0],[id,0]]; }
+const META = {
+".":{pal:"ground", frames:[{q:Q4("grass")}]},
+"=":{pal:"path",   frames:[{q:Q4("path")}]},
+"t":{pal:"ground", frames:[{q:Q4("tall")}]},
+"~":{pal:"water",  frames:[{q:Q4("waterA")},{q:Q4("waterB")}]},
+"T":{pal:"tree",   frames:[{q:[["treeTL",0],["treeTL",1],["treeBL",0],["treeBL",1]]}]},
+"F":{pal:"wood",   frames:[{q:Q4("fence")}]},
+"L":{pal:"ground", frames:[{q:Q4("ledge")}]},
+"f":{pal:"flower", frames:[
+      {q:[["flowerA",0],["grass",0],["grass",0],["flowerA",0]]},
+      {q:[["flowerB",0],["grass",0],["grass",0],["flowerB",0]]}]},
+"r":{pal:"roofR",  frames:[{q:Q4("roof")}]},
+"g":{pal:"roofG",  frames:[{q:Q4("roof")}]},
+"w":{pal:"wood",   frames:[{q:Q4("wall")}]},
+"u":{pal:"roofG",  frames:[{q:Q4("wall")}]},
+"o":{pal:"wood",   frames:[{q:Q4("win")}]},
+"i":{pal:"roofG",  frames:[{q:Q4("win")}]},
+"d":{pal:"wood",   frames:[{full:"door"}]},
+"k":{pal:"wood",   frames:[{full:"door"}]},
+"D":{pal:"roofG",  frames:[{full:"door"}]},
+"s":{pal:"wood",   frames:[{full:"sign"}]},
+"W":{pal:"roofG",  frames:[{q:Q4("wallp")}]},
+"p":{pal:"floor",  frames:[{q:Q4("floorp")}]},
+"B":{pal:"wood",   frames:[{full:"table"}]},
+"P":{pal:"plant",  frames:[{full:"plant"}]},
+"m":{pal:"roofR",  frames:[{full:"mat"}]},
+};
+const SOLID = new Set(["T","F","~","L","s","k","D","r","g","w","u","o","i","W","B","P"]);
+
+/* ---------------- sprites (16x16; . transparent, 1/2/3 palette) ---------------- */
+const SPR = {
+downStand:[
+".....333333.....",
+"....32222223....",
+"...3222222223...",
+"...3222222223...",
+"..333333333333..",
+"..311111111113..",
+"..311331133113..",
+"..311111111113..",
+"...3111111113...",
+"..332222222233..",
+"..312222222213..",
+"..312222222213..",
+"..311222222113..",
+"...3322222233...",
+"....33....33....",
+"...333....333..."],
+downStep:[
+".....333333.....",
+"....32222223....",
+"...3222222223...",
+"...3222222223...",
+"..333333333333..",
+"..311111111113..",
+"..311331133113..",
+"..311111111113..",
+"...3111111113...",
+"..332222222233..",
+"..312222222213..",
+"..312222222213..",
+"..311222222113..",
+"...3322222233...",
+"....33....33....",
+"...333.....33..."],
+upStand:[
+".....333333.....",
+"....32222223....",
+"...3222222223...",
+"...3222222223...",
+"...3222222223...",
+"..322222222223..",
+"..333333333333..",
+"..313333333313..",
+"...3111111113...",
+"..332222222233..",
+"..312222222213..",
+"..312222222213..",
+"..311222222113..",
+"...3322222233...",
+"....33....33....",
+"...333....333..."],
+upStep:[
+".....333333.....",
+"....32222223....",
+"...3222222223...",
+"...3222222223...",
+"...3222222223...",
+"..322222222223..",
+"..333333333333..",
+"..313333333313..",
+"...3111111113...",
+"..332222222233..",
+"..312222222213..",
+"..312222222213..",
+"..311222222113..",
+"...3322222233...",
+"....33....33....",
+"...33.....333..."],
+sideStand:[
+".....333333.....",
+"....32222223....",
+"...3222222223...",
+"...3222222233...",
+"...32222333333..",
+"..332111111113..",
+"..331111331113..",
+"..331111111113..",
+"...3311111113...",
+"..332222222233..",
+"..331222222213..",
+"..331222222213..",
+"..331122222113..",
+"...3322222233...",
+"....33....33....",
+"...333....333..."],
+sideStep:[
+".....333333.....",
+"....32222223....",
+"...3222222223...",
+"...3222222233...",
+"...32222333333..",
+"..332111111113..",
+"..331111331113..",
+"..331111111113..",
+"...3311111113...",
+"..332222222233..",
+"..331222222213..",
+"..331222222213..",
+"..331122222113..",
+"...3322222233...",
+"...33...33......",
+"..333.....333..."],
+mon:[
+"................",
+"......3333......",
+"....33111133....",
+"...3111111113...",
+"...3133113313...",
+"..311111111113..",
+"..311122221113..",
+"..311112211113..",
+"..311111111113..",
+"...3111111113...",
+"...3211111123...",
+"....32111123....",
+".....311113.....",
+"......3333......",
+".....22..22.....",
+"................"],
+};
+
+/* ---------------- asset validation ---------------- */
+(function validate(){
+  const bad=[];
+  for(const k in T8)  T8[k].forEach((r,i)=>{ if(r.length!==8)  bad.push("T8."+k+"["+i+"]="+r.length); });
+  if(T8[Object.keys(T8)[0]]) for(const k in T8) if(T8[k].length!==8) bad.push("T8."+k+" rows="+T8[k].length);
+  for(const k in T16) T16[k].forEach((r,i)=>{ if(r.length!==16) bad.push("T16."+k+"["+i+"]="+r.length); });
+  for(const k in T16) if(T16[k].length!==16) bad.push("T16."+k+" rows="+T16[k].length);
+  for(const k in SPR) SPR[k].forEach((r,i)=>{ if(r.length!==16) bad.push("SPR."+k+"["+i+"]="+r.length); });
+  for(const k in SPR) if(SPR[k].length!==16) bad.push("SPR."+k+" rows="+SPR[k].length);
+  if(bad.length) console.error("ASSET ERRORS:", bad.join(" | "));
+  else console.log("assets ok");
+})();
+
+/* ---------------- maps ---------------- */
+const MAPS = {
+town:{
+  w:24,h:20,
+  rows:[
+  "TTTTTTTTTTTTTTTTTTTTTTTT",
+  "T.......tttttttt.......T",
+  "T..f....tttttttt....f..T",
+  "T.......tttttttt.......T",
+  "T..rrrrr.....rrrrr.....T",
+  "T..wodow.....wokow.....T",
+  "T....=.........=.......T",
+  "T.s..=.f.......=...f...T",
+  "T....===========.......T",
+  "T..........=...........T",
+  "T.......ggggggg........T",
+  "T.......ggggggg........T",
+  "T.......uiuDuiu........T",
+  "T.....FF...=...FF......T",
+  "T..........=...........T",
+  "TLLLLLLLLLL=LLLLLL.~~~~T",
+  "T...f......=s.....f~~~~T",
+  "T..................~~~~T",
+  "T.................~~~~~T",
+  "TTTTTTTTTTTTTTTTTTTTTTTT"],
+  warps:{ "5,5":{map:"home",x:4,y:8,face:"up",door:true} },
+  texts:{
+    "2,7":  ["MAPLE TOWN","Where every journey sprouts."],
+    "12,16":["MEADOW POND","No swimming! No mumbling!","- The Town Council"],
+    "15,5": ["The door is locked.","You hear cheerful humming","coming from inside."],
+    "11,12":["MAPLE LAB","A note is pinned to the door:","\"Out catching bugs!","Back soon. - PROF. ACER\""],
+  },
+  npcs:[
+    {x:9,y:9,pal:"npc",wander:[3,6,16,9],face:"down",
+     lines:["Nice weather, eh?","They say rare critters","rustle in the tall grass","up north of town!"]},
+  ],
+  encounters:true,
+},
+home:{
+  w:10,h:9,
+  rows:[
+  "WWWWWWWWWW",
+  "WWWWWWWWWW",
+  "WppppppppW",
+  "WpBBpppPpW",
+  "WppppppppW",
+  "WppppppppW",
+  "WPpppppppW",
+  "WppppppppW",
+  "WWWWmmWWWW"],
+  warps:{ "4,8":{map:"town",x:5,y:6,face:"down"},
+          "5,8":{map:"town",x:5,y:6,face:"down"} },
+  texts:{},
+  npcs:[
+    {x:6,y:4,pal:"mom",face:"down",
+     lines:["MOM: Off exploring again?","Take breaks, drink water,","and mind those ledges, dear!"]},
+  ],
+  encounters:false,
+},
+};
+(function validateMaps(){
+  const bad=[];
+  for(const id in MAPS){ const m=MAPS[id];
+    if(m.rows.length!==m.h) bad.push(id+" h");
+    m.rows.forEach((r,i)=>{ if(r.length!==m.w) bad.push(id+"["+i+"]="+r.length); });
+  }
+  if(bad.length) console.error("MAP ERRORS:", bad.join(" | "));
+  else console.log("maps ok");
+})();
+
+/* ---------------- bake art to canvases ---------------- */
+function mk(w,h){ const c=document.createElement("canvas"); c.width=w; c.height=h; return c; }
+
+function bakeGrid(rows, colors, transparent){
+  const h=rows.length, w=rows[0].length;
+  const c=mk(w,h), g=c.getContext("2d");
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    const ch=rows[y][x];
+    if(transparent && ch===".") continue;
+    g.fillStyle = colors[+ch];
+    g.fillRect(x,y,1,1);
+  }
+  return c;
+}
+function flipped(c){
+  const f=mk(c.width,c.height), g=f.getContext("2d");
+  g.translate(c.width,0); g.scale(-1,1); g.drawImage(c,0,0);
+  return f;
+}
+
+/* metatile cache: TILE[char] = [frame canvases] */
+const TILE={};
+for(const ch in META){
+  const def=META[ch];
+  TILE[ch]=def.frames.map(fr=>{
+    const c=mk(16,16), g=c.getContext("2d");
+    if(fr.full){
+      g.drawImage(bakeGrid(T16[fr.full], PAL[def.pal], false),0,0);
+    }else{
+      const pos=[[0,0],[8,0],[0,8],[8,8]];
+      fr.q.forEach((q,i)=>{
+        let sub=bakeGrid(T8[q[0]], PAL[def.pal], false);
+        if(q[1]) sub=flipped(sub);
+        g.drawImage(sub,pos[i][0],pos[i][1]);
+      });
+    }
+    return c;
+  });
+}
+
+/* sprite cache: SPRC[palName][pose] (sides pre-flipped: poseL/poseR) */
+const SPRC={};
+for(const pn in SPAL){
+  const colors=[null, SPAL[pn][0], SPAL[pn][1], SPAL[pn][2]];
+  const bag={};
+  for(const k in SPR){
+    const c=bakeGrid(SPR[k],colors,true);
+    bag[k]=c; bag[k+"_f"]=flipped(c);
+  }
+  SPRC[pn]=bag;
+}
+
+/* ---------------- audio (all original) ---------------- */
+let AC=null, musicOn=true, musicTimer=null;
+function audio(){ if(!AC){ AC=new (window.AudioContext||window.webkitAudioContext)(); startMusic(); } if(AC.state==="suspended") AC.resume(); }
+function beep(f0,f1,dur,type,vol,when){
+  if(!AC) return;
+  const t=(when!==undefined?when:AC.currentTime);
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type=type||"square"; o.frequency.setValueAtTime(f0,t);
+  if(f1) o.frequency.linearRampToValueAtTime(f1,t+dur);
+  g.gain.setValueAtTime(vol||0.04,t);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(t); o.stop(t+dur+0.02);
+}
+const sfx={
+  blip:()=>beep(880,0,0.03,"square",0.025),
+  bump:()=>beep(90,70,0.07,"square",0.05),
+  hop:()=>beep(300,650,0.16,"square",0.045),
+  door:()=>beep(220,110,0.18,"square",0.05),
+  select:()=>beep(660,880,0.06,"square",0.035),
+  rustle:()=>{beep(1100,900,0.04,"triangle",0.05); setTimeout(()=>beep(900,700,0.04,"triangle",0.04),50);},
+  sting:()=>{if(!AC)return; const t=AC.currentTime; beep(523,0,0.09,"square",0.05,t); beep(659,0,0.09,"square",0.05,t+0.1); beep(784,0,0.16,"square",0.05,t+0.2);},
+};
+/* tiny original town theme: 32 beats, two voices */
+const NOTE={C3:130.81,D3:146.83,E3:164.81,F3:174.61,G3:196.00,A3:220.00,
+            C4:261.63,D4:293.66,E4:329.63,F4:349.23,G4:392.00,A4:440.00,B4:493.88,
+            C5:523.25,D5:587.33,E5:659.25};
+const MELODY=[["E4",1],["G4",1],["A4",1],["G4",1],["C5",1],["A4",1],["G4",2],
+              ["F4",1],["A4",1],["G4",1],["E4",1],["D4",1],["E4",1],["C4",2],
+              ["E4",1],["G4",1],["A4",1],["C5",1],["D5",1],["C5",1],["A4",2],
+              ["G4",1],["A4",1],["F4",1],["D4",1],["C4",4]];
+const BASS  =[["C3",2],["G3",2],["A3",2],["E3",2],["F3",2],["C3",2],["G3",2],["C3",2],
+              ["C3",2],["G3",2],["A3",2],["E3",2],["F3",2],["G3",2],["C3",2],["C3",2]];
+let nextLoopAt=0;
+function scheduleLoop(t0){
+  const beat=60/110;
+  let t=t0;
+  for(const [n,d] of MELODY){ beep(NOTE[n],0,Math.min(d*beat*0.9,0.5),"square",0.022,t); t+=d*beat; }
+  let tb=t0;
+  for(const [n,d] of BASS){ beep(NOTE[n],0,d*beat*0.85,"triangle",0.035,tb); tb+=d*beat; }
+  return 32*beat;
+}
+function startMusic(){
+  if(musicTimer) return;
+  nextLoopAt=AC.currentTime+0.1;
+  musicTimer=setInterval(()=>{
+    if(!musicOn||!AC) return;
+    while(nextLoopAt < AC.currentTime+0.3){ nextLoopAt += scheduleLoop(nextLoopAt); }
+  },120);
+}
+
+/* ---------------- game state ---------------- */
+const WALK_F=10;
+const G={
+  map:"town",
+  px:5,py:7, ox:0,oy:0,        /* tile pos + pixel offset while moving */
+  facing:"down", moving:false, mvx:0,mvy:0, prog:0, parity:0,
+  hop:null, state:"play",      /* play | dialog | fade */
+  fade:0, fadeDir:0, pendingWarp:null,
+  dialog:null, encCool:0, justWarped:true,
+  rustles:[], tick:0,
+};
+function mapDef(){ return MAPS[G.map]; }
+function tileAt(x,y){
+  const m=mapDef();
+  if(x<0||y<0||x>=m.w||y>=m.h) return "T";
+  return m.rows[y][x];
+}
+function npcBlock(x,y){
+  return mapDef().npcs.some(n=>(n.x===x&&n.y===y)||(n.moving&&n.tx===x&&n.ty===y));
+}
+function walkable(x,y){
+  const ch=tileAt(x,y);
+  if(SOLID.has(ch)) return false;
+  if(npcBlock(x,y)) return false;
+  return true;
+}
+
+/* NPC runtime init */
+for(const id in MAPS) MAPS[id].npcs.forEach(n=>{
+  n.moving=false; n.prog=0; n.tx=n.x; n.ty=n.y; n.cool=60+Math.random()*120; n.parity=0;
+});
+
+/* ---------------- dialog ---------------- */
+function wrapPages(lines){
+  /* each entry = one display line (<=18 chars); group into pages of 2 */
+  const out=[]; let pg=[];
+  for(const ln of lines){
+    let s=ln;
+    while(s.length>18){
+      let cut=s.lastIndexOf(" ",18); if(cut<8) cut=18;
+      pg.push(s.slice(0,cut)); s=s.slice(cut).trimStart();
+      if(pg.length===2){ out.push(pg); pg=[]; }
+    }
+    pg.push(s);
+    if(pg.length===2){ out.push(pg); pg=[]; }
+  }
+  if(pg.length) out.push(pg);
+  return out;
+}
+function openDialog(lines, opts){
+  G.dialog={pages:wrapPages(lines), page:0, chars:0, done:false,
+            mon:(opts&&opts.mon)||false};
+  G.state="dialog";
+  sfx.select();
+}
+function dialogPress(){
+  const d=G.dialog;
+  const full=d.pages[d.page].join("").length;
+  if(d.chars<full){ d.chars=full; return; }
+  if(d.page<d.pages.length-1){ d.page++; d.chars=0; sfx.select(); }
+  else { G.dialog=null; G.state="play"; }
+}
+
+/* ---------------- warps & doors ---------------- */
+function tryWarpAt(x,y){
+  if(G.justWarped) return false;
+  const w=mapDef().warps[x+","+y];
+  if(!w) return false;
+  sfx.door();
+  G.state="fade"; G.fadeDir=1; G.pendingWarp=w;
+  return true;
+}
+function doWarp(w){
+  G.map=w.map; G.px=w.x; G.py=w.y; G.facing=w.face||"down";
+  G.moving=false; G.ox=G.oy=0; G.justWarped=true;
+}
+
+/* ---------------- interactions (A button) ---------------- */
+function faceDelta(f){ return f==="up"?[0,-1]:f==="down"?[0,1]:f==="left"?[-1,0]:[1,0]; }
+function pressA(){
+  if(G.state==="dialog"){ dialogPress(); return; }
+  if(G.state!=="play"||G.moving||G.hop) return;
+  const [dx,dy]=faceDelta(G.facing);
+  const tx=G.px+dx, ty=G.py+dy;
+  /* NPC? */
+  const n=mapDef().npcs.find(n=>n.x===tx&&n.y===ty&&!n.moving);
+  if(n){
+    n.face = G.facing==="up"?"down":G.facing==="down"?"up":G.facing==="left"?"right":"left";
+    n.cool=180;
+    openDialog(n.lines);
+    return;
+  }
+  const key=tx+","+ty;
+  const m=mapDef();
+  if(m.texts[key]){ openDialog(m.texts[key]); return; }
+}
+
+/* ---------------- movement ---------------- */
+const keys={};
+let bumpCool=0;
+function tryMove(dx,dy,face){
+  G.facing=face;
+  const tx=G.px+dx, ty=G.py+dy;
+  const ch=tileAt(tx,ty);
+  /* ledge hop: pressing down onto a ledge */
+  if(dy===1 && ch==="L" && walkable(tx,ty+1)){
+    G.hop={x0:G.px,y0:G.py,x1:tx,y1:ty+1,t:0};
+    sfx.hop();
+    return;
+  }
+  if(!walkable(tx,ty)){
+    if(bumpCool<=0){ sfx.bump(); bumpCool=16; }
+    return;
+  }
+  G.moving=true; G.mvx=dx; G.mvy=dy; G.prog=0; G.parity^=1;
+}
+function arrive(){
+  G.px+=G.mvx; G.py+=G.mvy; G.moving=false; G.ox=G.oy=0;
+  const ch=tileAt(G.px,G.py);
+  if(G.justWarped && !mapDef().warps[G.px+","+G.py]) G.justWarped=false;
+  if(tryWarpAt(G.px,G.py)) return;
+  G.justWarped=false;
+  if(ch==="t"){
+    G.rustles.push({x:G.px,y:G.py,t:0});
+    sfx.rustle();
+    if(mapDef().encounters && G.encCool<=0 && Math.random()<0.2){
+      G.encCool=180;
+      encounter();
+    }
+  }
+}
+function encounter(){
+  sfx.sting();
+  let flashes=0;
+  G.state="fade"; G.fadeDir=2; /* flash mode */
+  const iv=setInterval(()=>{
+    flashes++;
+    if(flashes>=6){
+      clearInterval(iv);
+      G.fade=0;
+      openDialog(["A wild DOTTLE","hopped out!","...","It vanished back into","the tall grass!"],{mon:true});
+    }
+  },90);
+}
+
+/* ---------------- NPC update ---------------- */
+function npcUpdate(n){
+  if(G.state!=="play"){ return; }
+  if(n.moving){
+    n.prog++;
+    if(n.prog>=16){ n.x=n.tx; n.y=n.ty; n.moving=false; n.cool=60+Math.random()*160; }
+    return;
+  }
+  if(!n.wander) return;
+  if(n.cool>0){ n.cool--; return; }
+  const dirs=[["up",0,-1],["down",0,1],["left",-1,0],["right",1,0]];
+  const [f,dx,dy]=dirs[(Math.random()*4)|0];
+  n.face=f;
+  const tx=n.x+dx, ty=n.y+dy;
+  const [zx0,zy0,zx1,zy1]=n.wander;
+  n.cool=40;
+  if(tx<zx0||ty<zy0||tx>zx1||ty>zy1) return;
+  if(!walkable(tx,ty)) return;
+  if(tx===G.px&&ty===G.py) return;
+  if(G.moving && tx===G.px+G.mvx && ty===G.py+G.mvy) return;
+  n.tx=tx; n.ty=ty; n.moving=true; n.prog=0; n.parity^=1;
+}
+
+/* ---------------- input ---------------- */
+window.addEventListener("keydown",e=>{
+  const k=e.key.toLowerCase();
+  if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(e.key.toLowerCase())||[" "].includes(e.key)) e.preventDefault();
+  if(e.key.startsWith("Arrow")) e.preventDefault();
+  audio();
+  if(k==="m"){ musicOn=!musicOn; return; }
+  if(k==="z"||k==="enter"||k===" "){ pressA(); return; }
+  keys[k]=true;
+});
+window.addEventListener("keyup",e=>{ keys[e.key.toLowerCase()]=false; });
+
+function heldDir(){
+  if(keys["arrowup"]||keys["w"]) return ["up",0,-1];
+  if(keys["arrowdown"]||keys["s"]) return ["down",0,1];
+  if(keys["arrowleft"]||keys["a"]) return ["left",-1,0];
+  if(keys["arrowright"]||keys["d"]) return ["right",1,0];
+  return null;
+}
+
+/* ---------------- update ---------------- */
+function update(){
+  G.tick++;
+  if(bumpCool>0) bumpCool--;
+  if(G.encCool>0) G.encCool--;
+  G.rustles=G.rustles.filter(r=>(r.t++,r.t<18));
+
+  if(G.state==="fade"){
+    if(G.fadeDir===1){           /* fade out -> warp -> fade in */
+      G.fade+=0.08;
+      if(G.fade>=1){ G.fade=1; doWarp(G.pendingWarp); G.pendingWarp=null; G.fadeDir=-1; }
+    }else if(G.fadeDir===-1){
+      G.fade-=0.08;
+      if(G.fade<=0){ G.fade=0; G.state="play"; }
+    }else if(G.fadeDir===2){     /* encounter flash */
+      G.fade = (Math.floor(G.tick/5)%2)?0.9:0;
+      if(G.dialog){ G.state="dialog"; G.fade=0; }
+    }
+  }
+
+  if(G.state==="dialog"&&G.dialog){
+    const d=G.dialog;
+    const full=d.pages[d.page].join("").length;
+    if(d.chars<full && G.tick%2===0){
+      d.chars++;
+      if(d.chars%3===0) sfx.blip();
+    }
+  }
+
+  if(G.hop){
+    G.hop.t++;
+    if(G.hop.t>=24){
+      G.px=G.hop.x1; G.py=G.hop.y1; G.hop=null;
+      beep(140,90,0.08,"square",0.05);
+    }
+  }else if(G.state==="play"){
+    if(G.moving){
+      G.prog++;
+      G.ox=G.mvx*16*(G.prog/WALK_F);
+      G.oy=G.mvy*16*(G.prog/WALK_F);
+      if(G.prog>=WALK_F) arrive();
+    }else{
+      const h=heldDir();
+      if(h) tryMove(h[1],h[2],h[0]);
+    }
+  }
+  mapDef().npcs.forEach(npcUpdate);
+}
+
+/* ---------------- render ---------------- */
+function spritePose(pal, facing, moving, prog, parity){
+  const bag=SPRC[pal];
+  let stand,step,flip=false;
+  if(facing==="down"){ stand=bag.downStand; step=parity?bag.downStep:bag.downStep_f; }
+  else if(facing==="up"){ stand=bag.upStand; step=parity?bag.upStep:bag.upStep_f; }
+  else if(facing==="right"){ stand=bag.sideStand; step=bag.sideStep; }
+  else { stand=bag.sideStand_f; step=bag.sideStep_f; }
+  if(!moving) return stand;
+  const phase=(prog%WALK_F)/WALK_F;
+  return phase<0.6?step:stand;
+}
+
+function camera(){
+  const m=mapDef();
+  let cx_=G.px*16+8+(G.moving?G.ox:0)-80;
+  let cy_=G.py*16+8+(G.moving?G.oy:0)-72;
+  if(G.hop){
+    const t=G.hop.t/24;
+    cx_=(G.hop.x0+(G.hop.x1-G.hop.x0)*t)*16+8-80;
+    cy_=(G.hop.y0+(G.hop.y1-G.hop.y0)*t)*16+8-72;
+  }
+  cx_=Math.max(0,Math.min(cx_, m.w*16-160));
+  cy_=Math.max(0,Math.min(cy_, m.h*16-144));
+  return [Math.round(cx_),Math.round(cy_)];
+}
+
+function draw(){
+  const m=mapDef();
+  const [camX,camY]=camera();
+  cx.fillStyle="#081820"; cx.fillRect(0,0,160,144);
+
+  const x0=Math.floor(camX/16), y0=Math.floor(camY/16);
+  for(let ty=y0; ty<=y0+9; ty++){
+    for(let tx=x0; tx<=x0+10; tx++){
+      if(tx<0||ty<0||tx>=m.w||ty>=m.h) continue;
+      const ch=m.rows[ty][tx];
+      const frames=TILE[ch]||TILE["."];
+      const fi=frames.length>1?(Math.floor(G.tick/32)%frames.length):0;
+      cx.drawImage(frames[fi], tx*16-camX, ty*16-camY);
+    }
+  }
+
+  /* sprites, y-sorted */
+  const ents=[];
+  m.npcs.forEach(n=>{
+    let sx=n.x*16, sy=n.y*16;
+    if(n.moving){
+      const t=n.prog/16;
+      sx=(n.x+(n.tx-n.x)*t)*16; sy=(n.y+(n.ty-n.y)*t)*16;
+    }
+    ents.push({y:sy, draw(){
+      cx.drawImage(spritePose(n.pal,n.face,n.moving,n.prog,n.parity), Math.round(sx-camX), Math.round(sy-camY-2));
+      grassOverlay(n.x,n.y,sx,sy);
+    }});
+  });
+  {
+    let sx=G.px*16+(G.moving?G.ox:0), sy=G.py*16+(G.moving?G.oy:0), lift=0, shadow=false;
+    if(G.hop){
+      const t=G.hop.t/24;
+      sx=(G.hop.x0+(G.hop.x1-G.hop.x0)*t)*16;
+      sy=(G.hop.y0+(G.hop.y1-G.hop.y0)*t)*16;
+      lift=Math.sin(Math.PI*t)*10; shadow=true;
+    }
+    ents.push({y:sy, draw(){
+      if(shadow){
+        cx.fillStyle="rgba(16,40,16,0.45)";
+        cx.fillRect(Math.round(sx-camX)+4, Math.round(sy-camY)+12, 8, 3);
+      }
+      cx.drawImage(spritePose("hero",G.facing,G.moving,G.prog,G.parity), Math.round(sx-camX), Math.round(sy-camY-2-lift));
+      if(!G.hop) grassOverlay(G.px,G.py,sx,sy);
+    }});
+  }
+  ents.sort((a,b)=>a.y-b.y).forEach(e=>e.draw());
+
+  function grassOverlay(tx,ty,sx,sy){
+    if(tileAt(tx,ty)==="t"){
+      cx.drawImage(TILE["t"][0], 0,8,16,8, Math.round(sx-camX), Math.round(sy-camY)+8, 16,8);
+    }
+  }
+  /* rustle flecks */
+  G.rustles.forEach(r=>{
+    cx.fillStyle=PAL.ground[3];
+    const px=r.x*16-camX, py=r.y*16-camY;
+    const j=r.t;
+    cx.fillRect(px+3, py+10-Math.min(j,6), 2,2);
+    cx.fillRect(px+11, py+9-Math.min(j,5), 2,2);
+  });
+
+  /* dialog box */
+  if(G.dialog){
+    const d=G.dialog;
+    cx.fillStyle="#f8f8f0"; cx.fillRect(0,96,160,48);
+    cx.fillStyle="#202020";
+    cx.fillRect(2,98,156,1); cx.fillRect(2,141,156,1);
+    cx.fillRect(2,98,1,44);  cx.fillRect(157,98,1,44);
+    cx.fillRect(4,100,152,1);cx.fillRect(4,139,152,1);
+    cx.fillRect(4,100,1,40); cx.fillRect(155,100,1,40);
+    cx.font="8px monospace"; cx.textBaseline="top";
+    const lines=d.pages[d.page];
+    let remaining=d.chars;
+    for(let i=0;i<lines.length;i++){
+      const show=lines[i].slice(0,Math.max(0,remaining));
+      remaining-=lines[i].length;
+      cx.fillStyle="#202020";
+      cx.fillText(show.toUpperCase(), 10, 108+i*14);
+    }
+    const full=lines.join("").length;
+    if(d.chars>=full && Math.floor(G.tick/16)%2===0){
+      cx.fillStyle="#202020";
+      cx.beginPath(); cx.moveTo(146,134); cx.lineTo(152,134); cx.lineTo(149,138); cx.fill();
+    }
+    if(d.mon){
+      /* little creature panel */
+      cx.fillStyle="#f8f8f0"; cx.fillRect(96,40,52,44);
+      cx.strokeStyle="#202020"; cx.lineWidth=1; cx.strokeRect(97.5,41.5,49,41);
+      cx.drawImage(SPRC.mon.mon, 0,0,16,16, 106,46,32,32);
+    }
+  }
+
+  /* fade overlay */
+  if(G.fade>0){
+    cx.fillStyle="rgba(8,24,32,"+G.fade.toFixed(2)+")";
+    if(G.fadeDir===2) cx.fillStyle="rgba(248,248,240,"+G.fade.toFixed(2)+")";
+    cx.fillRect(0,0,160,144);
+  }
+}
+
+/* ---------------- main loop (60fps) ---------------- */
+let last=performance.now(), acc=0;
+function loop(now){
+  acc += now-last; last=now;
+  if(acc>200) acc=200;
+  while(acc>=1000/60){ update(); acc-=1000/60; }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+console.log("MAPLE TOWN booted");
+</script>
+</body>
+</html>

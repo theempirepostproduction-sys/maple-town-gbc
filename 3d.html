@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MAPLE TOWN 3D — GBC diorama, 3/4 view</title>
+<style>
+  html,body{margin:0;padding:0;background:#1a1626;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:"Courier New",monospace;}
+  .wrap{display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px 0;}
+  .frame{position:relative;background:#23222b;border-radius:14px;padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.6),inset 0 3px 10px rgba(0,0,0,.8);}
+  canvas.game{width:720px;height:648px;image-rendering:pixelated;image-rendering:crisp-edges;background:#000;display:block;border-radius:4px;}
+  .hint{color:#9b94c4;font-size:12px;letter-spacing:.5px;text-align:center;line-height:1.7;}
+  .hint b{color:#e8e4ff;}
+  #dlg{position:absolute;left:18px;right:18px;bottom:18px;display:none;background:#f8f8f0;border:3px solid #202020;box-shadow:inset 0 0 0 2px #f8f8f0, inset 0 0 0 3px #202020;padding:14px 18px;min-height:64px;color:#202020;font-size:18px;font-weight:bold;letter-spacing:1px;line-height:1.6;text-transform:uppercase;}
+  #dlg .arrow{position:absolute;right:14px;bottom:8px;animation:bl 0.9s steps(1) infinite;}
+  @keyframes bl{50%{opacity:0;}}
+  #dlg img{position:absolute;right:18px;top:-86px;width:96px;height:96px;image-rendering:pixelated;background:#f8f8f0;border:3px solid #202020;display:none;}
+  #flash{position:absolute;inset:18px;background:#f8f8f0;display:none;pointer-events:none;border-radius:4px;}
+  .title{color:#d9d4f2;font-size:13px;letter-spacing:2px;font-style:italic;font-weight:bold;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="frame">
+    <canvas class="game" id="gl" width="360" height="324"></canvas>
+    <div id="flash"></div>
+    <div id="dlg"><span id="dlgtext"></span><span class="arrow">&#9660;</span><img id="dlgmon" alt=""></div>
+  </div>
+  <div class="title">MAPLE TOWN — HD-2D DIORAMA</div>
+  <div class="hint">
+    <b>ARROWS / WASD</b> move &nbsp;·&nbsp; <b>Z / ENTER</b> = A button &nbsp;·&nbsp; <b>DRAG</b> orbit &nbsp;·&nbsp; <b>SCROLL</b> zoom &nbsp;·&nbsp; <b>M</b> music<br>
+    Same town, now with altitude. Hop the cliff. Enter the house. The grass still bites.
+  </div>
+</div>
+
+<script>document.title="M3D LOADING";</script>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+"use strict";
+import * as THREE from "three";
+/* ============================================================
+   MAPLE TOWN 3D — same original level data as the 2D version,
+   extruded into an HD-2D voxel diorama with a 3/4 camera.
+   All art, maps, text and music are original.
+   ============================================================ */
+window.onerror=(m,s,l)=>{ console.error("RUNTIME ERROR: "+m+" @"+l); document.title="M3D ERR: "+m; };
+window.addEventListener("unhandledrejection",e=>{ document.title="M3D REJ: "+(e.reason&&e.reason.message||e.reason); });
+
+/* ---------------- palettes ---------------- */
+const PAL = {
+  ground:["#f8f8f0","#b0e0a8","#58a050","#205020"],
+  path:  ["#f8f8f0","#f0d8a0","#c8a060","#705028"],
+  tree:  ["#f8f8f0","#90d878","#3c8850","#143820"],
+  water: ["#e8f8f8","#a0d8f0","#5090d8","#183868"],
+  roofR: ["#f8f8f0","#f8b0a0","#e06050","#702020"],
+  roofG: ["#f8f8f0","#c8c8d8","#8888a0","#303048"],
+  wood:  ["#f8f8f0","#e8c890","#b08850","#583818"],
+  flower:["#f8f8f0","#b0e0a8","#e85048","#205020"],
+  floor: ["#f8f0e0","#e0c098","#a87850","#503020"],
+  plant: ["#f8f8f0","#e8a060","#48a048","#204020"],
+};
+const SPAL = {
+  hero:["#f8d0a0","#e85048","#282828"],
+  npc: ["#f8d0a0","#4878e8","#282828"],
+  mom: ["#f8d0a0","#b048c8","#282828"],
+  mon: ["#f8e858","#e89030","#282828"],
+};
+
+/* ---------------- 8x8 subtiles ---------------- */
+const T8 = {
+grass:["00000000","00200000","00000000","00000020","00020000","00000000","02000000","00000200"],
+path:["11111111","11112111","11111111","12111111","11111121","11111111","11211111","11111111"],
+tall:["00000000","20020020","22022022","22222222","22322322","23223223","22222222","32232232"],
+waterA:["11111111","12211122","11111111","11122111","21111112","11111111","11221122","11111111"],
+waterB:["11111111","11122112","11111111","21111221","11211111","11111111","22112211","11111111"],
+leaf:["22222222","22322322","23223223","22222222","32232232","22322322","22222222","23223223"],
+bark:["23223222","23223222","23223222","23223322","23223322","23223222","23223222","23223222"],
+cliff:["22222222","23232323","22222222","22222222","32323232","22222222","22222222","33333333"],
+fence:["00000000","00000000","33333333","22222222","03300330","03300330","03300330","00000000"],
+ledge:["00000000","00020000","00000000","00000000","22222222","33333333","11111111","00000000"],
+roof:["33333333","22222222","21212121","22222222","33333333","22222222","12121212","22222222"],
+wall:["33333333","11111111","11111111","11111111","11111111","11111111","11111111","33333333"],
+win:["33333333","11111111","13333331","13000031","13000031","13333331","11111111","33333333"],
+flowerA:["00000000","00202000","00020000","00202000","00030000","00131000","00000000","00000000"],
+flowerB:["00000000","02020000","00200000","02020000","00030000","00131000","00000000","00000000"],
+wallp:["22122122","22122122","22122122","22122122","22122122","22122122","33333333","11111111"],
+floorp:["11111111","11111111","11111211","22222222","11111111","11211111","11111111","22222222"],
+};
+const T16 = {
+door:[
+"3333333333333333","1111111111111111","1113333333333111","1113222222223111",
+"1113222222223111","1113222222223111","1113222222223111","1113222222223111",
+"1113222222223111","1113222222323111","1113222222223111","1113222222223111",
+"1113222222223111","1113222222223111","1113222222223111","1113222222223111"],
+sign:[
+"0000000000000000","0333333333333330","0311111111111130","0312212122122130",
+"0311212212212130","0311111111111130","0333333333333330","0000003223000000",
+"0000003223000000","0000003223000000","0000003223000000","0000000000000000",
+"0000000000000000","0000000000000000","0000000000000000","0000000000000000"],
+mat:[
+"3333333333333333","3222222222222223","3222222222222223","3221111111111223",
+"3221111111111223","3221111111111223","3221111111111223","3221111111111223",
+"3221111111111223","3221111111111223","3221111111111223","3221111111111223",
+"3221111111111223","3222222222222223","3222222222222223","3333333333333333"],
+};
+const SPR = {
+downStand:[".....333333.....","....32222223....","...3222222223...","...3222222223...","..333333333333..","..311111111113..","..311331133113..","..311111111113..","...3111111113...","..332222222233..","..312222222213..","..312222222213..","..311222222113..","...3322222233...","....33....33....","...333....333..."],
+downStep:[".....333333.....","....32222223....","...3222222223...","...3222222223...","..333333333333..","..311111111113..","..311331133113..","..311111111113..","...3111111113...","..332222222233..","..312222222213..","..312222222213..","..311222222113..","...3322222233...","....33....33....","...333.....33..."],
+upStand:[".....333333.....","....32222223....","...3222222223...","...3222222223...","...3222222223...","..322222222223..","..333333333333..","..313333333313..","...3111111113...","..332222222233..","..312222222213..","..312222222213..","..311222222113..","...3322222233...","....33....33....","...333....333..."],
+upStep:[".....333333.....","....32222223....","...3222222223...","...3222222223...","...3222222223...","..322222222223..","..333333333333..","..313333333313..","...3111111113...","..332222222233..","..312222222213..","..312222222213..","..311222222113..","...3322222233...","....33....33....","...33.....333..."],
+sideStand:[".....333333.....","....32222223....","...3222222223...","...3222222233...","...32222333333..","..332111111113..","..331111331113..","..331111111113..","...3311111113...","..332222222233..","..331222222213..","..331222222213..","..331122222113..","...3322222233...","....33....33....","...333....333..."],
+sideStep:[".....333333.....","....32222223....","...3222222223...","...3222222233...","...32222333333..","..332111111113..","..331111331113..","..331111111113..","...3311111113...","..332222222233..","..331222222213..","..331222222213..","..331122222113..","...3322222233...","...33...33......","..333.....333..."],
+mon:["................","......3333......","....33111133....","...3111111113...","...3133113313...","..311111111113..","..311122221113..","..311112211113..","..311111111113..","...3111111113...","...3211111123...","....32111123....",".....311113.....","......3333......",".....22..22.....","................"],
+};
+
+/* ---------------- maps (identical to 2D version) ---------------- */
+const MAPS = {
+town:{
+  w:24,h:20,
+  rows:[
+  "TTTTTTTTTTTTTTTTTTTTTTTT",
+  "T.......tttttttt.......T",
+  "T..f....tttttttt....f..T",
+  "T.......tttttttt.......T",
+  "T..rrrrr.....rrrrr.....T",
+  "T..wodow.....wokow.....T",
+  "T....=.........=.......T",
+  "T.s..=.f.......=...f...T",
+  "T....===========.......T",
+  "T..........=...........T",
+  "T.......ggggggg........T",
+  "T.......ggggggg........T",
+  "T.......uiuDuiu........T",
+  "T.....FF...=...FF......T",
+  "T..........=...........T",
+  "TLLLLLLLLLL=LLLLLL.~~~~T",
+  "T...f......=s.....f~~~~T",
+  "T..................~~~~T",
+  "T.................~~~~~T",
+  "TTTTTTTTTTTTTTTTTTTTTTTT"],
+  warps:{ "5,5":{map:"home",x:4,y:8,face:"up"} },
+  texts:{
+    "2,7":  ["MAPLE TOWN","Where every journey sprouts."],
+    "12,16":["MEADOW POND","No swimming! No mumbling!","- The Town Council"],
+    "15,5": ["The door is locked.","You hear cheerful humming","coming from inside."],
+    "11,12":["MAPLE LAB","A note is pinned to the door:","\"Out catching bugs!","Back soon. - PROF. ACER\""],
+  },
+  npcs:[
+    {x:9,y:9,pal:"npc",wander:[3,6,16,9],face:"down",
+     lines:["Nice weather, eh?","They say rare critters","rustle in the tall grass","up north of town!"]},
+  ],
+  encounters:true,
+},
+home:{
+  w:10,h:9,
+  rows:[
+  "WWWWWWWWWW",
+  "WWWWWWWWWW",
+  "WppppppppW",
+  "WpBBpppPpW",
+  "WppppppppW",
+  "WppppppppW",
+  "WPpppppppW",
+  "WppppppppW",
+  "WWWWmmWWWW"],
+  warps:{ "4,8":{map:"town",x:5,y:6,face:"down"},
+          "5,8":{map:"town",x:5,y:6,face:"down"} },
+  texts:{},
+  npcs:[
+    {x:6,y:4,pal:"mom",face:"down",
+     lines:["MOM: Off exploring again?","Take breaks, drink water,","and mind those ledges, dear!"]},
+  ],
+  encounters:false,
+},
+};
+const SOLID = new Set(["T","F","~","L","s","k","D","r","g","w","u","o","i","W","B","P"]);
+
+/* ---------------- 2D bake helpers ---------------- */
+function mk(w,h){ const c=document.createElement("canvas"); c.width=w; c.height=h; return c; }
+function bakeGrid(rows,colors,transparentZero){
+  const h=rows.length,w=rows[0].length,c=mk(w,h),g=c.getContext("2d");
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const ch=rows[y][x];
+    if(ch==="."||(transparentZero&&ch==="0")) continue;
+    g.fillStyle=colors[+ch]; g.fillRect(x,y,1,1);
+  }
+  return c;
+}
+function flipped(c){ const f=mk(c.width,c.height),g=f.getContext("2d"); g.translate(c.width,0); g.scale(-1,1); g.drawImage(c,0,0); return f; }
+function darken(c,f){
+  const d=mk(c.width,c.height),g=d.getContext("2d");
+  g.drawImage(c,0,0); g.globalCompositeOperation="multiply";
+  const v=Math.round(255*f); g.fillStyle="rgb("+v+","+v+","+v+")";
+  g.fillRect(0,0,c.width,c.height);
+  g.globalCompositeOperation="destination-in"; g.drawImage(c,0,0);
+  return d;
+}
+function sub8(id,pal,t0){ return bakeGrid(T8[id],PAL[pal].map ? PAL[pal] : pal, t0); }
+function quad16(ids,pal){ /* ids: [[id,flip]x4] */
+  const c=mk(16,16),g=c.getContext("2d"),pos=[[0,0],[8,0],[0,8],[8,8]];
+  ids.forEach((q,i)=>{ let s=bakeGrid(T8[q[0]],PAL[pal],false); if(q[1]) s=flipped(s); g.drawImage(s,pos[i][0],pos[i][1]); });
+  return c;
+}
+const Q=(id)=>[[id,0],[id,0],[id,0],[id,0]];
+/* canvases used as textures */
+const CV = {
+  grass: quad16(Q("grass"),"ground"),
+  path:  quad16(Q("path"),"path"),
+  tallT: bakeGrid(T8.tall, PAL.ground, true),
+  waterA:quad16(Q("waterA"),"water"),
+  waterB:quad16(Q("waterB"),"water"),
+  leaf:  bakeGrid(T8.leaf, PAL.tree, false),
+  bark:  bakeGrid(T8.bark, PAL.wood, false),
+  cliff: bakeGrid(T8.cliff, PAL.wood, false),
+  ledgeTop: quad16(Q("ledge"),"ground"),
+  fence: bakeGrid(T8.fence, PAL.wood, true),
+  roofR: quad16(Q("roof"),"roofR"),
+  roofG: quad16(Q("roof"),"roofG"),
+  wallW: quad16(Q("wall"),"wood"),
+  wallU: quad16(Q("wall"),"roofG"),
+  winW:  quad16(Q("win"),"wood"),
+  winU:  quad16(Q("win"),"roofG"),
+  doorW: bakeGrid(T16.door, PAL.wood, false),
+  doorU: bakeGrid(T16.door, PAL.roofG, false),
+  sign:  bakeGrid(T16.sign, PAL.wood, true),
+  mat:   bakeGrid(T16.mat, PAL.roofR, false),
+  flowerA: bakeGrid(T8.flowerA, PAL.flower, true),
+  flowerB: bakeGrid(T8.flowerB, PAL.flower, true),
+  wallp: bakeGrid(T8.wallp, PAL.roofG, false),
+  floorp:quad16(Q("floorp"),"floor"),
+};
+const SPRC={};
+for(const pn in SPAL){
+  const cols=[null,SPAL[pn][0],SPAL[pn][1],SPAL[pn][2]];
+  const bag={};
+  for(const k in SPR){ const c=bakeGrid(SPR[k],cols,false); bag[k]=c; bag[k+"_f"]=flipped(c); }
+  SPRC[pn]=bag;
+}
+
+/* ---------------- three.js scene ---------------- */
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById("gl"),antialias:false});
+renderer.setPixelRatio(1);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color("#bfe3f2");
+scene.fog=new THREE.Fog("#cfe9ea", 18, 42);
+const camera=new THREE.PerspectiveCamera(46, 360/324, 0.1, 100);
+
+function tex(cv,repX,repY){
+  const t=new THREE.CanvasTexture(cv);
+  t.magFilter=THREE.NearestFilter; t.minFilter=THREE.NearestFilter;
+  t.generateMipmaps=false; t.colorSpace=THREE.SRGBColorSpace;
+  if(repX||repY){ t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(repX||1,repY||1); }
+  return t;
+}
+function matT(cv,opts){
+  const m=new THREE.MeshBasicMaterial(Object.assign({map:tex(cv)},opts||{}));
+  return m;
+}
+function matCut(cv){ return new THREE.MeshBasicMaterial({map:tex(cv),alphaTest:0.5}); }
+
+const SIDE=0.74; /* side-face darkening factor */
+function box(w,h,d, topCv, sideCv, frontCv){
+  const side=matT(darken(sideCv,SIDE));
+  const front=frontCv?matT(frontCv):side;
+  const top=matT(topCv);
+  const g=new THREE.BoxGeometry(w,h,d);
+  return new THREE.Mesh(g,[side,side,top,top,front,side]); /* +x,-x,+y,-y,+z,-z */
+}
+
+/* elevation: south meadow + pond sit half a tile lower */
+function elev(mapId,x,y){
+  if(mapId!=="town") return 0;
+  const m=MAPS.town;
+  if(x<0||y<0||x>=m.w||y>=m.h) return 0;
+  if(y>=16) return -0.5;
+  if(y===15 && m.rows[15][x]==="~") return -0.5;
+  return 0;
+}
+function tileChar(mapId,x,y){
+  const m=MAPS[mapId];
+  if(x<0||y<0||x>=m.w||y>=m.h) return "T";
+  return m.rows[y][x];
+}
+
+const groups={ town:new THREE.Group(), home:new THREE.Group() };
+scene.add(groups.town); scene.add(groups.home);
+const waterMats=[];
+const swayers=[];
+const flowerMats=[];
+
+function ground(g, x,y,h, cv){
+  const p=new THREE.Mesh(new THREE.PlaneGeometry(1,1), matT(cv));
+  p.rotation.x=-Math.PI/2; p.position.set(x+0.5,h,y+0.5);
+  g.add(p);
+  return p;
+}
+function cliffFace(g, x,y, dirX,dirZ, topH, botH, cv){
+  const hgt=topH-botH;
+  const p=new THREE.Mesh(new THREE.PlaneGeometry(1,hgt), matT(darken(cv,SIDE)));
+  p.position.set(x+0.5+dirX*0.5, (topH+botH)/2, y+0.5+dirZ*0.5);
+  if(dirZ===1) p.rotation.y=0;
+  else if(dirZ===-1) p.rotation.y=Math.PI;
+  else if(dirX===1) p.rotation.y=Math.PI/2;
+  else p.rotation.y=-Math.PI/2;
+  g.add(p);
+}
+function cross(g, x,y,h, cv, size, sway){
+  const m=matCut(cv);
+  const holder=new THREE.Group();
+  for(let i=0;i<2;i++){
+    const p=new THREE.Mesh(new THREE.PlaneGeometry(size,size),m);
+    p.rotation.y=i*Math.PI/2;
+    p.position.y=size/2;
+    holder.add(p);
+    const back=p.clone(); back.rotation.y+=Math.PI; holder.add(back);
+  }
+  holder.position.set(x+0.5,h,y+0.5);
+  g.add(holder);
+  if(sway) swayers.push(holder);
+  return holder;
+}
+function tree(g,x,y,h){
+  const trunk=box(0.28,0.55,0.28, CV.bark, CV.bark);
+  trunk.position.set(x+0.5, h+0.275, y+0.5);
+  g.add(trunk);
+  const can=box(0.92,0.78,0.92, CV.leaf, CV.leaf);
+  can.position.set(x+0.5, h+0.55+0.39, y+0.5);
+  g.add(can);
+  const cap=box(0.62,0.3,0.62, CV.leaf, CV.leaf);
+  cap.position.set(x+0.5, h+1.33+0.15, y+0.5);
+  g.add(cap);
+}
+function buildStrip(chars, mapCv){ /* compose front wall strip */
+  const c=mk(16*chars.length,16),g=c.getContext("2d");
+  chars.forEach((ch,i)=>g.drawImage(mapCv[ch],i*16,0));
+  return c;
+}
+
+function buildBuilding(g, x0,y0, wTiles, frontChars, wallCv, roofCv, wallH, depth){
+  const front=buildStrip(frontChars, {w:CV.wallW,o:CV.winW,d:CV.doorW,k:CV.doorW,u:CV.wallU,i:CV.winU,D:CV.doorU});
+  const body=new THREE.Mesh(
+    new THREE.BoxGeometry(wTiles, wallH, depth),
+    [matT(darken(wallCv,SIDE)),matT(darken(wallCv,SIDE)),matT(wallCv),matT(wallCv),matT(front),matT(darken(wallCv,SIDE))]
+  );
+  body.position.set(x0+wTiles/2, wallH/2, y0+depth/2);
+  g.add(body);
+  const roof=new THREE.Mesh(
+    new THREE.BoxGeometry(wTiles+0.5, 0.45, depth+0.5),
+    [matT(darken(roofCv,SIDE)),matT(darken(roofCv,SIDE)),matT(roofCv,0),matT(roofCv),matT(darken(roofCv,0.86)),matT(darken(roofCv,SIDE))]
+  );
+  roof.position.set(x0+wTiles/2, wallH+0.225, y0+depth/2);
+  g.add(roof);
+  const ridge=new THREE.Mesh(new THREE.BoxGeometry(wTiles*0.55,0.32,depth*0.55),
+    [matT(darken(roofCv,SIDE)),matT(darken(roofCv,SIDE)),matT(roofCv),matT(roofCv),matT(darken(roofCv,0.86)),matT(darken(roofCv,SIDE))]);
+  ridge.position.set(x0+wTiles/2, wallH+0.45+0.16, y0+depth/2);
+  g.add(ridge);
+}
+
+/* ---- build TOWN ---- */
+(function buildTown(){
+  const g=groups.town, m=MAPS.town;
+  for(let y=0;y<m.h;y++)for(let x=0;x<m.w;x++){
+    const ch=m.rows[y][x];
+    const h=elev("town",x,y);
+    /* base ground */
+    if(ch==="~"){
+      const wp=new THREE.Mesh(new THREE.PlaneGeometry(1,1), matT(CV.waterA));
+      wp.rotation.x=-Math.PI/2; wp.position.set(x+0.5,h-0.13,y+0.5);
+      g.add(wp); waterMats.push(wp.material);
+    }else if(ch==="="){
+      ground(g,x,y,h,CV.path);
+    }else if(ch==="L"){
+      ground(g,x,y,h,CV.ledgeTop);
+    }else{
+      ground(g,x,y,h,CV.grass);
+    }
+    /* cliff faces wherever a neighbour sits lower */
+    const dirs=[[0,1],[0,-1],[1,0],[-1,0]];
+    for(const [dx,dy] of dirs){
+      const nx=x+dx, ny=y+dy;
+      if(nx<0||ny<0||nx>=m.w||ny>=m.h) continue;
+      const hh = ch==="~" ? h-0.13 : h;
+      let nh = elev("town",nx,ny);
+      if(m.rows[ny][nx]==="~") nh-=0.13;
+      if(hh>nh+0.01) cliffFace(g,x,y,dx,dy,hh,nh, ch==="L"?CV.cliff:CV.cliff);
+    }
+    /* decorations */
+    if(ch==="T") tree(g,x,y,h);
+    if(ch==="t"){ const c1=cross(g,x,y,h,CV.tallT,0.95,true); }
+    if(ch==="f"){ const fl=cross(g,x,y,h,CV.flowerA,0.6,true); fl.children.forEach(p=>flowerMats.push(p.material)); }
+    if(ch==="F"){
+      const f=new THREE.Mesh(new THREE.BoxGeometry(1,0.42,0.12),
+        [matT(darken(CV.wallW,SIDE)),matT(darken(CV.wallW,SIDE)),matT(darken(CV.wallW,SIDE)),matT(darken(CV.wallW,SIDE)),matCut(CV.fence),matCut(CV.fence)]);
+      f.position.set(x+0.5,h+0.21,y+0.5); g.add(f);
+    }
+    if(ch==="s"){
+      const post=box(0.1,0.42,0.1, CV.bark, CV.bark); post.position.set(x+0.5,h+0.21,y+0.5); g.add(post);
+      const board=new THREE.Mesh(new THREE.BoxGeometry(0.84,0.5,0.08), matCut(CV.sign));
+      board.position.set(x+0.5,h+0.55,y+0.5); g.add(board);
+    }
+  }
+  /* stairs through the ledge gap at (11,15) */
+  const s1=box(1,0.26,0.55, CV.path, CV.cliff); s1.position.set(11.5,-0.13,15.275); g.add(s1);
+  const s2=box(1,0.26,0.55, CV.path, CV.cliff); s2.position.set(11.5,-0.37,15.725); g.add(s2);
+  /* buildings (footprints match the 2D map rows) */
+  buildBuilding(g, 3,4.2, 5, ["w","o","d","o","w"], CV.wallW, CV.roofR, 1.0, 1.6);
+  buildBuilding(g,13,4.2, 5, ["w","o","k","o","w"], CV.wallW, CV.roofR, 1.0, 1.6);
+  buildBuilding(g, 8,10.2,7, ["u","i","u","D","u","i","u"], CV.wallU, CV.roofG, 1.25, 2.6);
+})();
+
+/* ---- build HOME interior ---- */
+(function buildHome(){
+  const g=groups.home, m=MAPS.home;
+  for(let y=0;y<m.h;y++)for(let x=0;x<m.w;x++){
+    const ch=m.rows[y][x];
+    if(ch==="W"){
+      const wallTex=mk(16,16); const wg=wallTex.getContext("2d");
+      wg.drawImage(CV.wallp,0,0); wg.drawImage(CV.wallp,8,0); wg.drawImage(CV.wallp,0,8); wg.drawImage(CV.wallp,8,8);
+      const wb=box(1,1.4,1, wallTex, wallTex); wb.position.set(x+0.5,0.7,y+0.5); g.add(wb);
+      continue;
+    }
+    ground(g,x,y,0,CV.floorp);
+    if(ch==="m"){
+      const mt=new THREE.Mesh(new THREE.PlaneGeometry(0.95,0.95), matT(CV.mat));
+      mt.rotation.x=-Math.PI/2; mt.position.set(x+0.5,0.012,y+0.5); g.add(mt);
+    }
+    if(ch==="B"){
+      const tb=box(1,0.5,0.8, CV.wallW, CV.wallW); tb.position.set(x+0.5,0.25,y+0.5); g.add(tb);
+    }
+    if(ch==="P"){
+      const pot=box(0.3,0.3,0.3, CV.bark, CV.bark); pot.position.set(x+0.5,0.15,y+0.5); g.add(pot);
+      const lv=box(0.5,0.45,0.5, CV.leaf, CV.leaf); lv.position.set(x+0.5,0.3+0.225,y+0.5); g.add(lv);
+    }
+  }
+})();
+
+/* ---------------- characters (billboard sprites) ---------------- */
+function makeBillboard(){
+  const m=new THREE.MeshBasicMaterial({alphaTest:0.5});
+  const p=new THREE.Mesh(new THREE.PlaneGeometry(1.05,1.05), m);
+  const holder=new THREE.Group(); holder.add(p); p.position.y=0.55;
+  return {holder, plane:p, mat:m};
+}
+const heroBB=makeBillboard();
+const sprTexCache=new Map();
+function sprTex(pal,key){
+  const k=pal+":"+key;
+  if(!sprTexCache.has(k)) sprTexCache.set(k, tex(SPRC[pal][key]));
+  return sprTexCache.get(k);
+}
+function poseKey(facing,moving,prog,parity){
+  let stand,step;
+  if(facing==="down"){ stand="downStand"; step=parity?"downStep":"downStep_f"; }
+  else if(facing==="up"){ stand="upStand"; step=parity?"upStep":"upStep_f"; }
+  else if(facing==="right"){ stand="sideStand"; step="sideStep"; }
+  else { stand="sideStand_f"; step="sideStep_f"; }
+  if(!moving) return stand;
+  return ((prog%WALK_F)/WALK_F)<0.6 ? step : stand;
+}
+scene.add(heroBB.holder);
+const npcBBs=new Map();
+for(const id in MAPS) MAPS[id].npcs.forEach(n=>{
+  n.moving=false;n.prog=0;n.tx=n.x;n.ty=n.y;n.cool=60+Math.random()*120;n.parity=0;n.mapId=id;
+  const bb=makeBillboard();
+  groups[id].add(bb.holder);
+  npcBBs.set(n,bb);
+});
+
+/* ---------------- game state & logic (ported from 2D) ---------------- */
+const WALK_F=10;
+const G={ map:"town", px:5,py:7, fx:5,fy:7, facing:"down", moving:false, mvx:0,mvy:0, prog:0, parity:0,
+          hop:null, state:"play", fade:0, fadeDir:0, pendingWarp:null, encCool:0, justWarped:true, tick:0 };
+function mapDef(){ return MAPS[G.map]; }
+function npcBlock(x,y){ return mapDef().npcs.some(n=>(n.x===x&&n.y===y)||(n.moving&&n.tx===x&&n.ty===y)); }
+function walkable(x,y){
+  const ch=tileChar(G.map,x,y);
+  if(SOLID.has(ch)) return false;
+  if(npcBlock(x,y)) return false;
+  return true;
+}
+
+/* dialog via DOM */
+const dlgEl=document.getElementById("dlg");
+const dlgText=document.getElementById("dlgtext");
+const dlgMon=document.getElementById("dlgmon");
+let dlg=null;
+function wrapPages(lines){
+  const out=[]; let pg=[];
+  for(const ln of lines){
+    let s=ln;
+    while(s.length>26){ let c=s.lastIndexOf(" ",26); if(c<10)c=26; pg.push(s.slice(0,c)); s=s.slice(c).trimStart(); if(pg.length===2){out.push(pg);pg=[];} }
+    pg.push(s);
+    if(pg.length===2){ out.push(pg); pg=[]; }
+  }
+  if(pg.length) out.push(pg);
+  return out;
+}
+function openDialog(lines,opts){
+  dlg={pages:wrapPages(lines),page:0,chars:0,mon:(opts&&opts.mon)||false};
+  G.state="dialog";
+  dlgEl.style.display="block";
+  dlgMon.style.display=dlg.mon?"block":"none";
+  if(dlg.mon&&!dlgMon.src) dlgMon.src=SPRC.mon.mon.toDataURL();
+  sfx.select();
+}
+function renderDialog(){
+  if(!dlg) return;
+  const lines=dlg.pages[dlg.page];
+  let rem=dlg.chars, outp=[];
+  for(const ln of lines){ outp.push(ln.slice(0,Math.max(0,rem))); rem-=ln.length; }
+  dlgText.innerHTML=outp.join("<br>");
+}
+function dialogPress(){
+  const full=dlg.pages[dlg.page].join("").length;
+  if(dlg.chars<full){ dlg.chars=full; renderDialog(); return; }
+  if(dlg.page<dlg.pages.length-1){ dlg.page++; dlg.chars=0; sfx.select(); }
+  else { dlg=null; dlgEl.style.display="none"; G.state="play"; }
+}
+
+function tryWarpAt(x,y){
+  if(G.justWarped) return false;
+  const w=mapDef().warps[x+","+y];
+  if(!w) return false;
+  sfx.door();
+  G.state="fade"; G.fadeDir=1; G.pendingWarp=w;
+  return true;
+}
+function doWarp(w){
+  G.map=w.map; G.px=w.x; G.py=w.y; G.facing=w.face||"down";
+  G.moving=false; G.justWarped=true;
+  groups.town.visible=(G.map==="town");
+  groups.home.visible=(G.map==="home");
+  scene.background=new THREE.Color(G.map==="town"?"#bfe3f2":"#181420");
+  scene.fog=G.map==="town"?new THREE.Fog("#cfe9ea",18,42):null;
+}
+groups.home.visible=false;
+
+function faceDelta(f){ return f==="up"?[0,-1]:f==="down"?[0,1]:f==="left"?[-1,0]:[1,0]; }
+function pressA(){
+  if(G.state==="dialog"){ dialogPress(); return; }
+  if(G.state!=="play"||G.moving||G.hop) return;
+  const [dx,dy]=faceDelta(G.facing);
+  const tx=G.px+dx, ty=G.py+dy;
+  const n=mapDef().npcs.find(n=>n.x===tx&&n.y===ty&&!n.moving);
+  if(n){
+    n.face=G.facing==="up"?"down":G.facing==="down"?"up":G.facing==="left"?"right":"left";
+    n.cool=180;
+    openDialog(n.lines);
+    return;
+  }
+  const t=mapDef().texts[tx+","+ty];
+  if(t) openDialog(t);
+}
+
+const keys={};
+let bumpCool=0;
+function tryMove(dx,dy,face){
+  G.facing=face;
+  const tx=G.px+dx, ty=G.py+dy;
+  const ch=tileChar(G.map,tx,ty);
+  if(G.map==="town"&&dy===1&&ch==="L"&&walkable(tx,ty+1)){
+    G.hop={x0:G.px,y0:G.py,x1:tx,y1:ty+1,t:0};
+    sfx.hop();
+    return;
+  }
+  if(!walkable(tx,ty)){ if(bumpCool<=0){ sfx.bump(); bumpCool=16; } return; }
+  G.moving=true; G.mvx=dx; G.mvy=dy; G.prog=0; G.parity^=1;
+}
+function arrive(){
+  G.px+=G.mvx; G.py+=G.mvy; G.moving=false;
+  const ch=tileChar(G.map,G.px,G.py);
+  if(G.justWarped && !mapDef().warps[G.px+","+G.py]) G.justWarped=false;
+  if(tryWarpAt(G.px,G.py)) return;
+  G.justWarped=false;
+  if(ch==="t"){
+    sfx.rustle();
+    if(mapDef().encounters&&G.encCool<=0&&Math.random()<0.2){ G.encCool=180; encounter(); }
+  }
+}
+const flashEl=document.getElementById("flash");
+function encounter(){
+  sfx.sting();
+  G.state="enc";
+  let n=0;
+  const iv=setInterval(()=>{
+    n++;
+    flashEl.style.display=(n%2)?"block":"none";
+    if(n>=7){
+      clearInterval(iv);
+      flashEl.style.display="none";
+      openDialog(["A wild DOTTLE hopped out!","...","It vanished back into","the tall grass!"],{mon:true});
+    }
+  },90);
+}
+function npcUpdate(n){
+  if(G.state!=="play") return;
+  if(n.mapId!==G.map) return;
+  if(n.moving){
+    n.prog++;
+    if(n.prog>=16){ n.x=n.tx; n.y=n.ty; n.moving=false; n.cool=60+Math.random()*160; }
+    return;
+  }
+  if(!n.wander) return;
+  if(n.cool>0){ n.cool--; return; }
+  const dirs=[["up",0,-1],["down",0,1],["left",-1,0],["right",1,0]];
+  const [f,dx,dy]=dirs[(Math.random()*4)|0];
+  n.face=f;
+  const tx=n.x+dx, ty=n.y+dy;
+  const [zx0,zy0,zx1,zy1]=n.wander;
+  n.cool=40;
+  if(tx<zx0||ty<zy0||tx>zx1||ty>zy1) return;
+  if(SOLID.has(tileChar(n.mapId,tx,ty))) return;
+  if(tx===G.px&&ty===G.py) return;
+  if(G.moving&&tx===G.px+G.mvx&&ty===G.py+G.mvy) return;
+  n.tx=tx; n.ty=ty; n.moving=true; n.prog=0; n.parity^=1;
+}
+
+/* ---------------- audio (identical original chiptune) ---------------- */
+let AC=null,musicOn=true,musicTimer=null;
+function audio(){ if(!AC){ AC=new (window.AudioContext||window.webkitAudioContext)(); startMusic(); } if(AC.state==="suspended") AC.resume(); }
+function beep(f0,f1,dur,type,vol,when){
+  if(!AC) return;
+  const t=(when!==undefined?when:AC.currentTime);
+  const o=AC.createOscillator(),gn=AC.createGain();
+  o.type=type||"square"; o.frequency.setValueAtTime(f0,t);
+  if(f1) o.frequency.linearRampToValueAtTime(f1,t+dur);
+  gn.gain.setValueAtTime(vol||0.04,t);
+  gn.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(gn); gn.connect(AC.destination);
+  o.start(t); o.stop(t+dur+0.02);
+}
+const sfx={
+  blip:()=>beep(880,0,0.03,"square",0.025),
+  bump:()=>beep(90,70,0.07,"square",0.05),
+  hop:()=>beep(300,650,0.16,"square",0.045),
+  door:()=>beep(220,110,0.18,"square",0.05),
+  select:()=>beep(660,880,0.06,"square",0.035),
+  rustle:()=>{beep(1100,900,0.04,"triangle",0.05); setTimeout(()=>beep(900,700,0.04,"triangle",0.04),50);},
+  sting:()=>{if(!AC)return; const t=AC.currentTime; beep(523,0,0.09,"square",0.05,t); beep(659,0,0.09,"square",0.05,t+0.1); beep(784,0,0.16,"square",0.05,t+0.2);},
+};
+const NOTE={C3:130.81,D3:146.83,E3:164.81,F3:174.61,G3:196.00,A3:220.00,C4:261.63,D4:293.66,E4:329.63,F4:349.23,G4:392.00,A4:440.00,B4:493.88,C5:523.25,D5:587.33,E5:659.25};
+const MELODY=[["E4",1],["G4",1],["A4",1],["G4",1],["C5",1],["A4",1],["G4",2],["F4",1],["A4",1],["G4",1],["E4",1],["D4",1],["E4",1],["C4",2],["E4",1],["G4",1],["A4",1],["C5",1],["D5",1],["C5",1],["A4",2],["G4",1],["A4",1],["F4",1],["D4",1],["C4",4]];
+const BASS=[["C3",2],["G3",2],["A3",2],["E3",2],["F3",2],["C3",2],["G3",2],["C3",2],["C3",2],["G3",2],["A3",2],["E3",2],["F3",2],["G3",2],["C3",2],["C3",2]];
+let nextLoopAt=0;
+function scheduleLoop(t0){
+  const beat=60/110; let t=t0;
+  for(const [n,d] of MELODY){ beep(NOTE[n],0,Math.min(d*beat*0.9,0.5),"square",0.022,t); t+=d*beat; }
+  let tb=t0;
+  for(const [n,d] of BASS){ beep(NOTE[n],0,d*beat*0.85,"triangle",0.035,tb); tb+=d*beat; }
+  return 32*beat;
+}
+function startMusic(){
+  if(musicTimer) return;
+  nextLoopAt=AC.currentTime+0.1;
+  musicTimer=setInterval(()=>{ if(!musicOn||!AC) return; while(nextLoopAt<AC.currentTime+0.3) nextLoopAt+=scheduleLoop(nextLoopAt); },120);
+}
+
+/* ---------------- input ---------------- */
+window.addEventListener("keydown",e=>{
+  const k=e.key.toLowerCase();
+  if(e.key.startsWith("Arrow")||e.key===" ") e.preventDefault();
+  audio();
+  if(k==="m"){ musicOn=!musicOn; return; }
+  if(k==="z"||k==="enter"||k===" "){ pressA(); return; }
+  keys[k]=true;
+});
+window.addEventListener("keyup",e=>{ keys[e.key.toLowerCase()]=false; });
+function heldDir(){
+  if(keys["arrowup"]||keys["w"]) return ["up",0,-1];
+  if(keys["arrowdown"]||keys["s"]) return ["down",0,1];
+  if(keys["arrowleft"]||keys["a"]) return ["left",-1,0];
+  if(keys["arrowright"]||keys["d"]) return ["right",1,0];
+  return null;
+}
+/* orbit */
+let camAz=0, camEl=0.92, camR=9.5, dragging=false, lx=0, ly=0;
+const glEl=document.getElementById("gl");
+glEl.addEventListener("pointerdown",e=>{ dragging=true; lx=e.clientX; ly=e.clientY; });
+window.addEventListener("pointermove",e=>{
+  if(!dragging) return;
+  camAz-=(e.clientX-lx)*0.006;
+  camEl=Math.max(0.35,Math.min(1.25,camEl+(e.clientY-ly)*0.004));
+  lx=e.clientX; ly=e.clientY;
+});
+window.addEventListener("pointerup",()=>dragging=false);
+glEl.addEventListener("wheel",e=>{ e.preventDefault(); camR=Math.max(4.5,Math.min(17,camR+e.deltaY*0.01)); },{passive:false});
+
+/* ---------------- update & render ---------------- */
+function heroWorld(){
+  let x=G.px, y=G.py, lift=0;
+  if(G.moving){ const t=G.prog/WALK_F; x=G.px+G.mvx*t; y=G.py+G.mvy*t; }
+  if(G.hop){
+    const t=G.hop.t/24;
+    x=G.hop.x0+(G.hop.x1-G.hop.x0)*t;
+    y=G.hop.y0+(G.hop.y1-G.hop.y0)*t;
+    lift=Math.sin(Math.PI*t)*0.7;
+  }
+  const x0=Math.floor(x), y0=Math.floor(y);
+  const x1=Math.ceil(x), y1=Math.ceil(y);
+  const fx=x-x0, fy=y-y0;
+  const h0=elev(G.map,x0,y0), h1=elev(G.map,x1,y1);
+  const h=h0+(h1-h0)*Math.max(fx,fy);
+  return [x+0.5, h+lift, y+0.5];
+}
+function update(){
+  G.tick++;
+  if(bumpCool>0) bumpCool--;
+  if(G.encCool>0) G.encCool--;
+  if(G.state==="fade"){
+    if(G.fadeDir===1){ G.fade+=0.08; if(G.fade>=1){ G.fade=1; doWarp(G.pendingWarp); G.pendingWarp=null; G.fadeDir=-1; } }
+    else if(G.fadeDir===-1){ G.fade-=0.08; if(G.fade<=0){ G.fade=0; G.state="play"; } }
+    renderer.domElement.style.filter="brightness("+(1-G.fade)+")";
+  }else{
+    renderer.domElement.style.filter="";
+  }
+  if(G.state==="dialog"&&dlg){
+    const full=dlg.pages[dlg.page].join("").length;
+    if(dlg.chars<full&&G.tick%2===0){ dlg.chars++; if(dlg.chars%3===0) sfx.blip(); renderDialog(); }
+  }
+  if(G.hop){
+    G.hop.t++;
+    if(G.hop.t>=24){ G.px=G.hop.x1; G.py=G.hop.y1; G.hop=null; beep(140,90,0.08,"square",0.05); }
+  }else if(G.state==="play"){
+    if(G.moving){ G.prog++; if(G.prog>=WALK_F) arrive(); }
+    else{ const h=heldDir(); if(h) tryMove(h[1],h[2],h[0]); }
+  }
+  mapDef().npcs.forEach(npcUpdate);
+
+  /* animated water + flowers + sway */
+  if(G.tick%32===0){
+    const f=(G.tick/32)%2;
+    waterMats.forEach(m=>{ m.map=f?wTexB:wTexA; m.needsUpdate=true; });
+    flowerMats.forEach(m=>{ m.map=f?fTexB:fTexA; m.needsUpdate=true; });
+  }
+  swayers.forEach((s,i)=>{ s.rotation.z=Math.sin(G.tick*0.04+i)*0.05; });
+
+  /* hero billboard */
+  const [hx,hy,hz]=heroWorld();
+  heroBB.holder.position.set(hx,hy,hz);
+  heroBB.holder.rotation.y=camAz;
+  heroBB.plane.material.map=sprTex("hero",poseKey(G.facing,G.moving,G.prog,G.parity));
+  heroBB.plane.material.needsUpdate=true;
+  /* npcs */
+  for(const [n,bb] of npcBBs){
+    let nx=n.x, ny=n.y;
+    if(n.moving){ const t=n.prog/16; nx=n.x+(n.tx-n.x)*t; ny=n.y+(n.ty-n.y)*t; }
+    const h=elev(n.mapId,Math.round(nx),Math.round(ny));
+    bb.holder.position.set(nx+0.5,h,ny+0.5);
+    bb.holder.rotation.y=camAz;
+    bb.plane.material.map=sprTex(n.pal,poseKey(n.face,n.moving,n.prog,n.parity));
+    bb.plane.material.needsUpdate=true;
+  }
+  /* camera follows hero */
+  const ty2=G.map==="home"?0.2:0.0;
+  const tgt=new THREE.Vector3(hx, hy+0.5+ty2, hz);
+  const r=G.map==="home"?Math.min(camR,7):camR;
+  camera.position.set(
+    tgt.x+r*Math.sin(camAz)*Math.cos(camEl),
+    tgt.y+r*Math.sin(camEl),
+    tgt.z+r*Math.cos(camAz)*Math.cos(camEl)
+  );
+  camera.lookAt(tgt);
+}
+const wTexA=tex(CV.waterA), wTexB=tex(CV.waterB);
+const fTexA=tex(CV.flowerA), fTexB=tex(CV.flowerB);
+
+let last=performance.now(), acc=0;
+function loop(now){
+  acc+=now-last; last=now;
+  if(acc>200) acc=200;
+  while(acc>=1000/60){ update(); acc-=1000/60; }
+  renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+renderer.setSize(360,324,false);
+requestAnimationFrame(loop);
+console.log("MAPLE TOWN 3D booted: meshes="+scene.children.length+" town="+groups.town.children.length+" home="+groups.home.children.length);
+document.title="M3D OK town"+groups.town.children.length+" home"+groups.home.children.length;
+</script>
+</body>
+</html>
